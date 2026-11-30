@@ -251,6 +251,22 @@ describe("buildPaymentLines", () => {
     expect(mensal.components.find((c) => c.entryId === "e-carro")?.label).toBe("Veículo");
   });
 
+  it("paga o 13º em linha própria, pelo valor lançado e sem os impostos do mês", () => {
+    const lines = buildPaymentLines([
+      entry("c1", "Ana", "salario_base", 3000),
+      entry("c1", "Ana", "inss", 300),
+      entry("c1", "Ana", "irpf", 50),
+      entry("c1", "Ana", "decimo_terceiro", 2750.1, { id: "e-13", description: "13º Salário 2026 (parcela única)" }),
+    ]);
+
+    const thirteenth = lines.find((l) => l.entryId === "e-13")!;
+    expect(thirteenth).toMatchObject({ kind: "avulso", gross: 2750.1, inss: 0, irpf: 0, amount: 2750.1 });
+    expect(thirteenth.description).toBe("13º Salário 2026 (parcela única)");
+    const mensal = lines.find((l) => l.kind === "mensal")!;
+    expect(mensal.amount).toBe(2650);
+    expect(mensal.components.map((c) => c.entryId)).not.toContain("e-13");
+  });
+
   it("soma atestado, auxílio transporte e retroativo ao pagamento mensal", () => {
     const lines = buildPaymentLines([
       entry("c1", "Ana", "salario_base", 3000),

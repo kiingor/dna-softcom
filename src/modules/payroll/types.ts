@@ -121,6 +121,8 @@ export const ENTRY_TYPE_COLORS: Record<string, string> = {
     "bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-900/60",
   salario_familia:
     "bg-cyan-50 text-cyan-700 border-cyan-200 dark:bg-cyan-950/40 dark:text-cyan-300 dark:border-cyan-900/60",
+  decimo_terceiro:
+    "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900/60",
   inss: "bg-destructive/5 text-destructive border-destructive/25 dark:bg-destructive/15 dark:text-destructive dark:border-destructive/25",
   irpf: "bg-destructive/5 text-destructive border-destructive/25 dark:bg-destructive/15 dark:text-destructive dark:border-destructive/25",
   fgts: "bg-destructive/5 text-destructive border-destructive/25 dark:bg-destructive/15 dark:text-destructive dark:border-destructive/25",
@@ -143,6 +145,7 @@ export const ENTRY_TYPE_LABELS: Record<string, string> = {
   emprestimo: "Empréstimo",
   ferias: "Férias",
   salario_familia: "Salário-Família",
+  decimo_terceiro: "13º Salário",
   // Legacy (orphans)
   custo: "Custo (legacy)",
   despesa: "Despesa (legacy)",
@@ -165,6 +168,9 @@ export const EARNINGS_TYPES = [
   "auxilio_vale_transporte",
   "ferias",
   "salario_familia",
+  // 13º já calculado pela contabilidade: vira pagamento próprio (fora do mensal)
+  // e não entra nas bases de INSS/IRPF do mês.
+  "decimo_terceiro",
 ] as const;
 
 export const DEDUCTION_TYPES = [

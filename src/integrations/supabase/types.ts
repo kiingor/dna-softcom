@@ -7569,6 +7569,7 @@ export type Database = {
         | "emprestimo"
         | "auxilio_vale_transporte"
         | "salario_retroativo"
+        | "decimo_terceiro"
       payroll_period_status:
         | "open"
         | "aprovado_rh"
@@ -7867,6 +7868,7 @@ export const Constants = {
         "emprestimo",
         "auxilio_vale_transporte",
         "salario_retroativo",
+        "decimo_terceiro",
       ],
       payroll_period_status: [
         "open",
