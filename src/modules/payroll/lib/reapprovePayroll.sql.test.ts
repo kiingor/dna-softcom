@@ -23,6 +23,7 @@ beforeAll(async () => {
     CREATE FUNCTION public.is_admin_gc(uuid) RETURNS boolean LANGUAGE sql AS 'SELECT true';
     CREATE FUNCTION public.has_module_permission(uuid, uuid, text, text) RETURNS boolean LANGUAGE sql AS 'SELECT false';
     CREATE TYPE public.payroll_period_status AS ENUM ('open', 'aprovado_rh', 'aprovado_diretoria', 'closed', 'exported');
+    CREATE TYPE public.payroll_entry_type AS ENUM ('salario_base');
     CREATE FUNCTION public.payroll_period_is_locked(public.payroll_period_status) RETURNS boolean LANGUAGE sql
       AS $$ SELECT $1 IN ('aprovado_diretoria', 'closed', 'exported') $$;
     CREATE TABLE user_roles(user_id uuid, role text);
@@ -54,6 +55,8 @@ beforeAll(async () => {
   await db.exec(readMigration("20260908160000_consolidate_payroll_payments"));
   await db.exec(readMigration("20260917120000_archive_payroll_periods"));
   await db.exec(migration);
+  // Versão atual do construtor: os cenários abaixo valem também para ela.
+  await db.exec(readMigration("20261130180000_folha_decimo_terceiro"));
   // Gatilho real da aprovação: a regressão ocorre na transição de status.
   const original = readMigration("20260818120100_payroll_payable_lines");
   const start = original.indexOf("CREATE OR REPLACE FUNCTION public.payroll_period_freeze_payable_lines()");
@@ -144,6 +147,39 @@ describe("reaprovação da folha parcialmente paga", () => {
     expect((await db.query("SELECT * FROM payroll_payable_lines WHERE entry_id=$1", [salary])).rows).toEqual(before);
     expect((await db.query("SELECT net_amount FROM payroll_payable_lines WHERE entry_id=$1", [bonus])).rows).toEqual([{net_amount:'250'}]);
     expect((await lines()).rows).toHaveLength(2);
+  });
+
+  it("13º lançado depois da folha paga vira pagamento próprio, sem tocar no que já foi pago", async () => {
+    const paidSalary = await entry('salario_base',3000,paidPerson);
+    const salary = await entry('salario_base',2000);
+    await entry('inss',200);
+    await entry('irpf',80);
+    await approve();
+    await protect(paidSalary,'settled');
+    await protect(salary,'settled');
+    const linesBefore = (await lines()).rows;
+    const transfersBefore = (await db.query("SELECT * FROM payroll_pix_transfers ORDER BY id")).rows;
+    const paymentsBefore = (await db.query("SELECT * FROM payroll_payments ORDER BY id")).rows;
+    await reopen();
+    const thirteenth = await entry('decimo_terceiro',1834.56);
+    await db.query("UPDATE payroll_entries SET description=$2 WHERE id=$1", [thirteenth, '13º Salário 2026 (parcela única)']);
+    const thirteenthPaid = await entry('decimo_terceiro',2750.1,paidPerson);
+    await approve();
+
+    for (const before of linesBefore as Array<{ entry_id: string }>) {
+      expect((await db.query("SELECT * FROM payroll_payable_lines WHERE entry_id=$1", [before.entry_id])).rows).toEqual([before]);
+    }
+    expect((await db.query("SELECT * FROM payroll_pix_transfers ORDER BY id")).rows).toEqual(transfersBefore);
+    expect((await db.query("SELECT * FROM payroll_payments ORDER BY id")).rows).toEqual(paymentsBefore);
+    expect((await db.query(
+      "SELECT kind,gross,inss,irpf,other_deductions,net_amount,components->0->>'label' AS label FROM payroll_payable_lines WHERE entry_id=$1",
+      [thirteenth],
+    )).rows).toEqual([{kind:'avulso',gross:'1834.56',inss:'0',irpf:'0',other_deductions:'0',net_amount:'1834.56',label:'13º Salário 2026 (parcela única)'}]);
+    expect((await db.query(
+      "SELECT kind,net_amount,components->0->>'label' AS label FROM payroll_payable_lines WHERE entry_id=$1",
+      [thirteenthPaid],
+    )).rows).toEqual([{kind:'avulso',net_amount:'2750.1',label:'13º Salário'}]);
+    expect((await lines()).rows).toHaveLength(linesBefore.length + 2);
   });
 
   it("marcação manual anterior ao primeiro snapshot não autoriza pagar novamente", async () => {

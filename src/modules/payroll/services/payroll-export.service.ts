@@ -52,6 +52,9 @@ export function exportPayrollExcel(options: ExportPayrollExcelOptions): number {
   // Agrupa entries por regime (do colaborador)
   const byRegime = new Map<string, PayrollEntryWithCollaborator[]>();
   for (const e of entries) {
+    // O 13º vem pronto da contabilidade e entra na folha só para pagamento.
+    // Fica fora do arquivo mensal dela.
+    if (e.type === "decimo_terceiro") continue;
     const regime = e.collaborator?.regime ?? "outro";
     const list = byRegime.get(regime) ?? [];
     list.push(e);

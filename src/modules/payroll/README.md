@@ -130,6 +130,21 @@ Validação: `npm test -- src/modules/payroll src/lib/payroll`. Os testes com
 PGlite executam as funções SQL e comparam os valores com o agrupamento do
 frontend, além de verificar reclassificação e rollback, sem acessar produção.
 
+### 13º Salário na folha
+
+O tipo `decimo_terceiro` (migration `20261130180000_folha_decimo_terceiro.sql`) paga o
+13º pela folha da competência:
+
+- Cada lançamento vira um pagamento próprio (linha avulsa, PIX separado), fora do
+  pagamento mensal.
+- O valor lançado é o **líquido** calculado pela contabilidade (tributação exclusiva
+  do 13º), sem recálculo. O tipo fica fora das bases de INSS/IRPF do mês.
+- O tipo não entra no arquivo mensal exportado para a contabilidade.
+
+Quando a folha já foi paga, a Diretoria a devolve para rascunho, os lançamentos entram
+e RH e Diretoria reaprovam. A reaprovação mantém os pagamentos já feitos e cria apenas
+as linhas novas.
+
 ### Retenção mensal de IRPF
 
 O cálculo em `src/lib/payroll/cltCalc.ts` e seu espelho Deno
