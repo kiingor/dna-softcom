@@ -28,3 +28,12 @@ verify_jwt = false
 # dispatcher (o edge-runtime self-hosted ignora este verify_jwt por função).
 [functions.payroll-pix-webhook]
 verify_jwt = false
+
+# Leitura agregada para o Softcom Insights (contrato v1). O Insights não manda
+# JWT do Supabase: a tranca é a credencial dedicada, conferida pelo digest em
+# INSIGHTS_DNA_TOKEN_SHA256 e comparada em tempo constante. Sem digest ou sem
+# escopo (INSIGHTS_DNA_COMPANY_ID ou INSIGHTS_DNA_COMPANY_IDS), responde 503.
+# Na VPS, o nome também precisa entrar em FUNCTIONS_PUBLICAS do dispatcher.
+# Guia: docs/ops/insights-dna.md
+[functions.insights-dna]
+verify_jwt = false
