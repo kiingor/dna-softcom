@@ -12,6 +12,7 @@ import {
   formatIsoDate,
   parseIsoDate,
   UPCOMING_WINDOW_DAYS,
+  vacationFromPeriod,
   type VacationRow,
 } from "./metrics.ts";
 
@@ -247,7 +248,7 @@ export async function loadInputs(fetcher: PageFetcher, options: LoadOptions): Pr
     signal: options.signal,
   }, options.bounded);
 
-  const vacations = fetchAllBounded(fetcher, {
+  const requests = fetchAllBounded(fetcher, {
     table: "vacation_requests",
     columns: "collaborator_id,start_date,end_date",
     filters: [
@@ -258,8 +259,29 @@ export async function loadInputs(fetcher: PageFetcher, options: LoadOptions): Pr
     ],
     orderBy: "id",
     signal: options.signal,
-  }, options.bounded).then(
-    (rows): LoadedVacations => ({ rows: vacationRows(rows) }),
+  }, options.bounded);
+
+  // O RH lança quase todas as férias direto no período, sem abrir pedido.
+  const periods = fetchAllBounded(fetcher, {
+    table: "vacation_periods",
+    columns: "collaborator_id,gozo_start_date,gozo_end_date",
+    filters: [
+      scope,
+      { op: "lte", column: "gozo_start_date", value: windowEndIso },
+      { op: "gte", column: "gozo_end_date", value: todayIso },
+    ],
+    orderBy: "id",
+    signal: options.signal,
+  }, options.bounded);
+
+  // Faltando uma das duas leituras, o total sairia menor sem ninguém notar.
+  const vacations = Promise.all([requests, periods]).then(
+    ([requested, taken]): LoadedVacations => ({
+      rows: [
+        ...vacationRows(requested),
+        ...taken.flatMap((row) => vacationFromPeriod((row ?? {}) as Record<string, unknown>) ?? []),
+      ],
+    }),
     (error: unknown): LoadedVacations => ({
       rows: null,
       error: error instanceof SourceError ? error : new SourceError("query_failed"),

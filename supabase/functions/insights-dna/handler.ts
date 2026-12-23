@@ -263,7 +263,7 @@ export function createInsightsHandler(deps: HandlerDeps): (request: Request) => 
     // Sem empresas ou colaboradores não há resposta; sem férias, há.
     const vacationsFetcher = withReadTimeout(pageFetcher);
     const baseFetcher: PageFetcher = (request) =>
-      (request.table === "vacation_requests" ? vacationsFetcher : pageFetcher)(request);
+      (request.table.startsWith("vacation_") ? vacationsFetcher : pageFetcher)(request);
     try {
       const inputs = await Promise.race([
         loadInputs(baseFetcher, {

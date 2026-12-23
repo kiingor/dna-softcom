@@ -131,6 +131,38 @@ describe("insights-dna: férias", () => {
     ]);
   });
 
+  it("o gozo que o RH lança no período vale como férias marcadas, com ou sem pedido", async () => {
+    const gozo = (id: string, gozo_start_date: string, gozo_end_date: string) =>
+      period(id, "used", "2026-06-01", { gozo_start_date, gozo_end_date });
+    const out = await run(vacations, {
+      teams: [{ id: "t1", company_id: COMPANY, name: "Suporte" }],
+      collaborators: [
+        person("a", { name: "Ana Silva", team_id: "t1" }), person("b", { name: "Bruno Lima", team_id: "t1" }),
+        person("c", { name: "Caio Dias", team_id: "t1" }), person("d", { name: "Davi Reis", team_id: "t1" }),
+      ],
+      vacation_requests: [request("a", "2026-12-01", "2026-12-20")],
+      vacation_periods: [
+        gozo("a", "2026-12-21", "2026-12-30"), // emenda com o pedido: não volta em 7 dias
+        gozo("b", "2026-11-23", "2026-12-22"),
+        gozo("c", "2027-01-04", "2027-02-02"),
+        gozo("d", "2025-12-10", "2029-01-08"), // ano digitado errado
+      ],
+    }, { includeNames: true });
+    expect(out.logs).toEqual([]);
+    expect(out.metrics).toMatchObject({ vacationReturning7: 1, vacationToClose: 0 });
+    expect(out.tables.vacationByMonth!.filter((row) => row.people || row.starts)).toEqual([
+      { month: "2026-12", people: 2, starts: 1 },
+      { month: "2027-01", people: 1, starts: 1 },
+      { month: "2027-02", people: 1, starts: 0 },
+    ]);
+    expect(out.tables.vacationByTeam).toEqual([{ name: "Suporte", onVacation: 2, upcoming: 2, active: 4 }]);
+    // Como na base, todo início à frente conta, também o que emenda com as férias de hoje.
+    expect(out.lists.vacationUpcoming).toEqual([
+      { name: "Ana", start: "2026-12-21", end: "2026-12-30" },
+      { name: "Caio", start: "2027-01-04", end: "2027-02-02" },
+    ]);
+  });
+
   it("situação igual à da tela Férias, uma por ativo", async () => {
     const cases: Array<[id: string, situation: string, periods: Row[], requests?: Row[]]> = [
       ["limite-hoje", "Vencido", [period("limite-hoje", "available", "2025-01-01", { data_limite: "2026-12-18" })]],
@@ -200,10 +232,15 @@ describe("insights-dna: férias", () => {
       vacation_periods: [period("a", "available", "2020-01-01")],
     };
     const noPeriods = await run(vacations, db, { fail: ["vacation_periods", "teams"] });
-    expect(noPeriods.metrics).toMatchObject({ vacationOverdue: null, vacationDueSoon: null, vacationReturning7: 1 });
-    expect(noPeriods.tables.vacationSituation).toBeNull();
-    expect(noPeriods.tables.vacationByTeam).toBeNull();
-    expect(noPeriods.tables.vacationByMonth).toHaveLength(12);
+    expect(noPeriods.metrics).toMatchObject({
+      vacationOverdue: null, vacationDueSoon: null, vacationReturning7: null, vacationToClose: 0, vacationRequestsPending: 0,
+    });
+    expect(noPeriods.tables).toMatchObject({ vacationSituation: null, vacationByTeam: null, vacationByMonth: null });
+
+    const noTeams = await run(vacations, db, { fail: ["teams"] });
+    expect(noTeams.metrics.vacationReturning7).toBe(1);
+    expect(noTeams.tables.vacationByTeam).toBeNull();
+    expect(noTeams.tables.vacationByMonth).toHaveLength(12);
 
     const noRequests = await run(vacations, db, { fail: ["vacation_requests"], includeNames: true });
     expect(Object.values(noRequests.metrics).every((value) => value === null)).toBe(true);

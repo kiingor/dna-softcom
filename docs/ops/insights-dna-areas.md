@@ -69,6 +69,10 @@ Regras que valem para todas as áreas:
 | `tables.vacationSituation` | Ativos por situação de férias, como na tela Férias do DNA. | `name`, `people` |
 | `lists.vacationUpcoming` | Quem sai de férias nos próximos 30 dias (primeiro nome). | `name`, `start`, `end` |
 
+Retorno, mês a mês, setor e próximas férias somam os pedidos confirmados e o gozo que
+o RH lança no período, com a mesma regra da base. A baixa, o lançamento na folha, os
+pagamentos e a situação seguem só os pedidos e os períodos, como na tela Férias.
+
 ### Ausências e afastamentos (`areas/absences.ts`)
 
 | Número | O que é |

@@ -90,9 +90,11 @@ Tudo é calculado sobre o escopo configurado (ver §4), somando as empresas do g
 - **Férias confirmadas** = `vacation_requests.status` em `approved` (agendada)
   ou `in_progress` (em gozo), como no calendário e na coluna Situação da tela de
   Férias. `pending`, `rejected`, `cancelled` e `completed` (encerrada
-  manualmente pelo RH) ficam fora. O período de gozo que vem da agenda
-  (`vacation_periods.gozo_*`) **não** é usado, porque não tem estado de
-  confirmação.
+  manualmente pelo RH) ficam fora. Somam-se as férias que o RH lança direto no
+  período (`vacation_periods.gozo_*`), que são quase todas: em 23/12/2026 os pedidos
+  davam 0 pessoas em férias e os períodos, 25. Quem está nos dois conta uma vez.
+  Gozo com data inválida, invertido ou com mais de 45 dias é ignorado como erro de
+  digitação.
 - Se a leitura de férias falhar, `onVacation` e `upcomingVacation` vêm `null`,
   `lists.vacations` vem `[]`, o resto é entregue e a resposta fica no cache por
   só 45 s.
@@ -155,10 +157,10 @@ correspondente do DNA. A lista completa está em
 - **O que nunca é lido:** CPF, RG, chave Pix, conta, contato, endereço, salário e
   outros valores, motivo de ausência, CID, texto livre, nota de candidato, token e
   link de arquivo. Um teste reprova a leitura dessas colunas.
-- **Banco preservado.** Cada resposta lida do banco começa pelas três consultas da
-  base (empresas, colaboradores e férias). As áreas só começam depois de empresas e
+- **Banco preservado.** Cada resposta lida do banco começa pelas quatro consultas da
+  base (empresas, colaboradores e as duas de férias). As áreas só começam depois de empresas e
   colaboradores, com até seis leituras simultâneas, no máximo duas da mesma tabela.
-  As férias da base podem somar mais uma: até sete ao mesmo tempo. As respostas com
+  As férias da base podem somar mais duas: até oito ao mesmo tempo. As respostas com
   e sem listas são lidas à parte e, juntas, dobram esse número. Consultas iguais
   das áreas são compartilhadas, e tabela grande é só contada.
 - **Paginação limitada.** Páginas de 500 linhas, no máximo 20 idas e 5.000
@@ -284,8 +286,8 @@ um PostgREST falso em `127.0.0.1`. Ele cobre:
   fechada.
 - O quadro dos meses passados é reconstruído pelas datas de admissão e
   desligamento.
-- Férias lançadas só na agenda (gozo sincronizado em `vacation_periods`), sem
-  pedido aprovado no DNA, não aparecem.
+- O gozo lançado no período não tem estado de confirmação: a data lançada vale como
+  férias marcadas.
 - Endurecimento possível no futuro: trocar a chave de serviço por um papel de
   banco só de leitura com RPC agregada. Isso exige migration e credencial nova
   no runtime.

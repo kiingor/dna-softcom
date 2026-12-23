@@ -87,8 +87,15 @@ vacations.push(
   { id: "v-3", company_id: GROUP_A, collaborator_id: "a-00002", status: "pending", start_date: shift(-1), end_date: shift(3) },
   { id: "v-4", company_id: OUTSIDE, collaborator_id: "x-1", status: "approved", start_date: shift(-1), end_date: shift(3) },
 );
+// O RH lança quase todas as férias direto no período, sem pedido.
+const periods: Row[] = [
+  { id: "p-1", company_id: GROUP_B, collaborator_id: "b-2", gozo_start_date: shift(-2), gozo_end_date: shift(5) }, // já tem pedido
+  { id: "p-2", company_id: GROUP_A, collaborator_id: "a-00003", gozo_start_date: shift(4), gozo_end_date: shift(33) },
+  { id: "p-3", company_id: GROUP_A, collaborator_id: "a-00004", gozo_start_date: shift(-1), gozo_end_date: shift(400) }, // ano errado
+  { id: "p-4", company_id: OUTSIDE, collaborator_id: "x-1", gozo_start_date: shift(-1), gozo_end_date: shift(20) },
+];
 const companies: Row[] = [{ id: GROUP_A }, { id: GROUP_B }, { id: OUTSIDE }];
-const tables: Record<string, Row[]> = { companies, collaborators, vacation_requests: vacations };
+const tables: Record<string, Row[]> = { companies, collaborators, vacation_requests: vacations, vacation_periods: periods };
 
 // ── PostgREST falso ───────────────────────────────────────────────────────────
 interface Seen {
@@ -231,7 +238,7 @@ Deno.test({
         assertEquals(Object.fromEntries(BASE_METRICS.map((key) => [key, body.metrics[key]])), {
           active: 1202,
           onVacation: 1,
-          upcomingVacation: 1,
+          upcomingVacation: 2, // um pedido e um gozo lançado no período
           birthdaysToday: td <= 28 ? 1 : 0,
           birthdaysMonth: 1,
           anniversariesToday: td <= 28 ? 1 : 0,
