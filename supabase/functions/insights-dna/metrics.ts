@@ -6,7 +6,8 @@
 //
 // Regras (ver docs/ops/insights-dna.md):
 // - "Dia" é a data civil em America/Sao_Paulo.
-// - Férias confirmadas = vacation_requests em 'approved' ou 'in_progress'.
+// - Férias confirmadas = vacation_requests em 'approved' ou 'in_progress', mais o
+//   gozo que o RH lança em vacation_periods.
 // - Aniversário em 29/02 cai em 28/02 nos anos não bissextos.
 // - Tempo de casa conta só a partir de 1 ano completo no aniversário.
 // - Listas só com o primeiro nome; totais nunca são truncados.
@@ -14,6 +15,8 @@
 export const LIST_LIMIT = 500;
 export const UPCOMING_WINDOW_DAYS = 30;
 export const CONFIRMED_VACATION_STATUSES = ["approved", "in_progress"] as const;
+/** Gozo mais longo é erro de digitação: há registros com anos de duração. */
+export const GOZO_MAX_DAYS = 45;
 export const SAO_PAULO_TIME_ZONE = "America/Sao_Paulo";
 
 const FIRST_NAME_MAX_CHARS = 40;
@@ -169,6 +172,18 @@ function compareNames(a: string, b: string): number {
 
 function compareIso(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** Férias do gozo lançado no período, ou null quando as datas não servem. */
+export function vacationFromPeriod(period: Record<string, unknown>): VacationRow | null {
+  const { collaborator_id } = period;
+  const start = parseIsoDate(period.gozo_start_date);
+  const end = parseIsoDate(period.gozo_end_date);
+  if (typeof collaborator_id !== "string" || !start || !end) return null;
+  const start_date = formatIsoDate(start);
+  const end_date = formatIsoDate(end);
+  if (end_date < start_date || end_date > formatIsoDate(addDays(start, GOZO_MAX_DAYS - 1))) return null;
+  return { collaborator_id, start_date, end_date };
 }
 
 export function computeSnapshot(input: SnapshotInput): SnapshotResult {

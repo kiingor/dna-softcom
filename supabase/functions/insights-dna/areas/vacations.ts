@@ -1,4 +1,4 @@
-import { CONFIRMED_VACATION_STATUSES, LIST_LIMIT } from "../metrics.ts";
+import { CONFIRMED_VACATION_STATUSES, LIST_LIMIT, vacationFromPeriod } from "../metrics.ts";
 import {
   amount,
   type Area,
@@ -28,6 +28,21 @@ const PERIOD_STATUS: Record<string, string> = {
   used: "Utilizado",
   paid: "Utilizado",
 };
+
+/** Leitura única dos períodos: a área geral usa a mesma resposta do banco. */
+export const PERIODS_READ = {
+  table: "vacation_periods",
+  columns:
+    "collaborator_id,end_date,data_limite,status,gozo_start_date,gozo_end_date,collaborators!inner(status)",
+  filters: [{ op: "eq", column: "collaborators.status", value: "ativo" }],
+} as const;
+
+/** Férias que o RH lançou direto no período, sem abrir pedido. */
+export const takenVacations = (periods: readonly Row[]): Row[] =>
+  periods.flatMap((period): Row[] => {
+    const row = vacationFromPeriod(period);
+    return row ? [{ ...row }] : [];
+  });
 
 const start = (request: Row) => String(request.start_date);
 const end = (request: Row) => String(request.end_date);
@@ -103,11 +118,7 @@ export const vacations: Area = {
           ],
         })),
       ctx.attempt("periodos", () =>
-        ctx.read({
-          table: "vacation_periods",
-          columns: "collaborator_id,end_date,data_limite,status,collaborators!inner(status)",
-          filters: [{ op: "eq", column: "collaborators.status", value: "ativo" }],
-        })),
+        ctx.read(PERIODS_READ)),
       ctx.attempt("setores", ctx.teams),
     ]);
     const activeIds = new Set(active.map((person) => person.id));
@@ -121,15 +132,6 @@ export const vacations: Area = {
         parseDay(request.start_date) && parseDay(request.end_date) && start(request) <= end(request)
       );
       const mine = valid.filter((request) => activeIds.has(String(request.collaborator_id)));
-      const current = mine.filter((request) => start(request) <= day && end(request) >= day);
-      const upcoming = mine.filter((request) => start(request) > day && start(request) <= shift(today, 30));
-      // O retorno é o primeiro dia sem férias: pedidos emendados são uma ausência só.
-      const week = Array.from({ length: 7 }, (_, i) => shift(today, i + 1));
-
-      metrics.vacationReturning7 = [...peopleOf(current)].filter((id) => {
-        const own = mine.filter((request) => request.collaborator_id === id);
-        return week.some((date) => !own.some((request) => start(request) <= date && end(request) >= date));
-      }).length;
       metrics.vacationToClose = valid.filter((request) => end(request) < day).length;
       metrics.vacationAwaitingPayroll = mine.filter((request) =>
         request.status === "approved" && request.posted_to_payroll === false
@@ -139,9 +141,27 @@ export const vacations: Area = {
         request.payment_date && !request.paid_by &&
         String(request.payment_date) >= day && String(request.payment_date) <= shift(today, 15)
       ).length;
+    }
+
+    if (confirmed && periods) {
+      const booked = [
+        ...confirmed.filter((request) =>
+          parseDay(request.start_date) && parseDay(request.end_date) && start(request) <= end(request)
+        ),
+        ...takenVacations(periods),
+      ].filter((row) => activeIds.has(String(row.collaborator_id)));
+      const current = booked.filter((row) => start(row) <= day && end(row) >= day);
+      const upcoming = booked.filter((row) => start(row) > day && start(row) <= shift(today, 30));
+      // O retorno é o primeiro dia sem férias: férias emendadas são uma ausência só.
+      const week = Array.from({ length: 7 }, (_, i) => shift(today, i + 1));
+
+      metrics.vacationReturning7 = [...peopleOf(current)].filter((id) => {
+        const own = booked.filter((row) => row.collaborator_id === id);
+        return week.some((date) => !own.some((row) => start(row) <= date && end(row) >= date));
+      }).length;
 
       tables.vacationByMonth = months(today, 0, 11).map((month) => {
-        const rows = mine.filter((request) => monthOf(start(request)) <= month && monthOf(end(request)) >= month);
+        const rows = booked.filter((request) => monthOf(start(request)) <= month && monthOf(end(request)) >= month);
         return {
           month,
           people: peopleOf(rows).size,

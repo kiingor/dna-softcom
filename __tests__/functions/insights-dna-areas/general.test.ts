@@ -119,6 +119,23 @@ describe("insights-dna: resumo geral", () => {
     expect(alert("Admissões paradas há 5 dias")).toBe(metrics.admissionsStuck);
   });
 
+  it("o gozo lançado no período entra uma vez, mesmo repetindo o pedido", async () => {
+    const gozo = (collaborator_id: string, gozo_start_date: string, gozo_end_date: string) =>
+      ({ collaborator_id, collaborators: { status: "ativo" }, gozo_start_date, gozo_end_date });
+    const { tables } = await run(general, {
+      collaborators: [person("c1"), person("c2")],
+      vacation_requests: rows("v", [vacation("c1", "2026-12-21")]),
+      vacation_periods: rows("p", [
+        gozo("c1", "2026-12-21", "2027-01-19"), gozo("c2", "2026-12-21", "2027-01-19"),
+        gozo("c2", "2026-12-22", "2029-01-20"), // ano digitado errado
+      ]),
+    });
+    expect(tables.attention).toContainEqual({ name: "Entram de férias em até 7 dias", level: "Informativa", count: 2 });
+    expect(tables.agenda!.filter((row) => row.kind === "Início de férias")).toEqual([
+      { day: "2026-12-21", kind: "Início de férias", count: 2 },
+    ]);
+  });
+
   it("sem nada a fazer as tabelas vêm vazias", async () => {
     expect((await run(general, {})).tables).toEqual({ attention: [], agenda: [] });
   });
@@ -127,6 +144,7 @@ describe("insights-dna: resumo geral", () => {
     ["collaborators", { attention: null, agenda: null }],
     ["occupational_exams", { attention: null }],
     ["vacation_requests", { attention: null, agenda: null }],
+    ["vacation_periods", { attention: null, agenda: null }],
     ["admission_journeys", { attention: null }],
     ["store_holidays", { agenda: null }],
   ])("falha em %s não deixa tabela pela metade", async (table, expected) => {

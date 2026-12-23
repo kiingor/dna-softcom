@@ -48,6 +48,7 @@ interface FakeDb {
   companies: Row[];
   collaborators: Row[];
   vacation_requests: Row[];
+  vacation_periods?: Row[];
 }
 
 function matches(row: Row, filter: Filter): boolean {
@@ -73,7 +74,7 @@ function fakeFetcher(db: FakeDb, opts: { serverMaxRows?: number } = {}) {
   const calls: PageRequest[] = [];
   const fetcher: PageFetcher = async (request) => {
     calls.push(request);
-    const filtered = db[request.table as keyof FakeDb]
+    const filtered = (db[request.table as keyof FakeDb] ?? [])
       .filter((row) => request.filters.every((f) => matches(row, f)))
       .sort((a, b) => String(a.id).localeCompare(String(b.id)));
     const columns = request.columns.split(",");
@@ -538,6 +539,13 @@ describe("handler: resposta do contrato", () => {
     ]);
     const vacationCall = calls.find((c) => c.table === "vacation_requests")!;
     expect(vacationCall.columns).toBe("collaborator_id,start_date,end_date");
+    const periodCall = calls.find((c) => c.table === "vacation_periods")!;
+    expect(periodCall.columns).toBe("collaborator_id,gozo_start_date,gozo_end_date");
+    expect(periodCall.filters).toEqual([
+      { op: "in", column: "company_id", value: [COMPANY] },
+      { op: "lte", column: "gozo_start_date", value: "2027-01-17" },
+      { op: "gte", column: "gozo_end_date", value: "2026-12-18" },
+    ]);
     // Confirmadas = approved/in_progress; pending, rejected, cancelled e completed ficam fora.
     expect(vacationCall.filters).toEqual([
       { op: "in", column: "company_id", value: [COMPANY] },
@@ -591,6 +599,42 @@ describe("handler: resposta do contrato", () => {
     now = new Date("2026-12-19T03:01:00Z");
     expect((await (await handler(get())).json()).day).toBe("2026-12-19");
     expect(calls.filter((c) => c.table === "collaborators")).toHaveLength(2);
+  });
+
+  it("conta o gozo lançado no período, sem repetir pessoa e sem as datas impossíveis", async () => {
+    let id = 0;
+    const gozo = (collaborator_id: string, gozo_start_date: string, gozo_end_date: string, extra: Row = {}): Row => ({
+      id: `p${++id}`, company_id: COMPANY, collaborator_id, gozo_start_date, gozo_end_date, ...extra,
+    });
+    const db = baseDb();
+    db.vacation_periods = [
+      gozo("c02", "2026-12-01", "2026-12-30"),
+      gozo("c03", "2027-01-10", "2027-02-08"), // sai em 30 dias
+      gozo("c04", "2026-12-18", "2027-01-31"), // 45 dias, o máximo aceito
+      gozo("c05", "2026-12-10", "2026-12-30"), // também tem pedido: conta uma vez
+      gozo("c06", "2026-12-18", "2027-02-01"), // 46 dias: ano ou mês digitado errado
+      gozo("c07", "2026-12-01", "20236-01-31"),
+      gozo("c07", "2025-12-10", "2029-01-08"),
+      gozo("c08", "2026-12-01", "2026-12-30"), // inativa
+      gozo("c09", "2026-12-01", "2026-12-30", { company_id: OTHER_COMPANY }),
+    ];
+    const { handler } = setup({ db });
+    const body = await (await handler(get({ "X-Insights-Lists": "1" }))).json();
+    expect(body.metrics).toMatchObject({ onVacation: 4, upcomingVacation: 2 });
+    expect(body.lists.vacations.map((row: Row) => row.name)).toEqual(["Ana", "bruno", "Davi", "Eva"]);
+  });
+
+  it.each(["vacation_requests", "vacation_periods"])("sem %s as férias viram null, nunca um total menor", async (broken) => {
+    const fake = fakeFetcher(baseDb());
+    const { handler, logs } = setup({
+      fetcher: async (request) => {
+        if (request.table === broken) throw new SourceError("query_failed", "57014");
+        return fake.fetcher(request);
+      },
+    });
+    const body = await (await handler(get())).json();
+    expect(body.metrics).toMatchObject({ active: 7, onVacation: null, upcomingVacation: null });
+    expect(logs).toEqual([{ level: "warn", event: "vacations_unavailable", fields: { code: "query_failed", pgCode: "57014" } }]);
   });
 
   it("férias indisponíveis viram null, com cache curto e sem vazar texto do banco", async () => {
@@ -688,7 +732,7 @@ describe("handler: resposta do contrato", () => {
       const { handler, tables, logs } = setupAreas(({ table }) =>
         table === broken ? Promise.reject(new SourceError("query_failed", "57014")) : undefined);
       expect((await handler(get())).status).toBe(503);
-      expect([...tables].sort()).toEqual(["collaborators", "companies", "vacation_requests"]);
+      expect([...tables].sort()).toEqual(["collaborators", "companies", "vacation_periods", "vacation_requests"]);
       expect(logs).toEqual([{ level: "error", event: "load_failed", fields: { code: "query_failed", pgCode: "57014" } }]);
     });
 

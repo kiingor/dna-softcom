@@ -1,6 +1,7 @@
 import { CONFIRMED_VACATION_STATUSES } from "../metrics.ts";
 import { loadHolidays } from "./holidays.ts";
 import { addYears, type Area, type AreaResult, iso, shift, startOf } from "./types.ts";
+import { PERIODS_READ, takenVacations } from "./vacations.ts";
 
 const WAITING_CANDIDATE = ["docs_pending", "tests_pending", "docs_needs_adjustment"];
 const PAYROLL_DAY = 25; // fechamento sugerido na tela inicial do DNA
@@ -20,7 +21,7 @@ export const general: Area = {
     const in30 = shift(ctx.today, 30);
     // Exames, férias e admissões repetem palavra por palavra a leitura da área
     // deles: assim as duas áreas usam a mesma resposta do banco.
-    const [people, exams, vacations, admissions, unstarted, holidays] = await Promise.all([
+    const [people, exams, vacations, periods, admissions, unstarted, holidays] = await Promise.all([
       ctx.attempt("pessoas", () => ctx.people()),
       ctx.attempt("exames", () =>
         ctx.read({
@@ -39,6 +40,7 @@ export const general: Area = {
             "collaborator_id,start_date,end_date,status,created_at,payment_date,paid_by,posted_to_payroll",
           filters: [{ op: "in", column: "status", value: CONFIRMED_VACATION_STATUSES }],
         })),
+      ctx.attempt("gozos", () => ctx.read(PERIODS_READ)),
       ctx.attempt("admissoes", () =>
         ctx.read({
           table: "admission_journeys",
@@ -65,16 +67,16 @@ export const general: Area = {
       ctx.attempt("feriados", () => loadHolidays(ctx)),
     ]);
     // Faltando uma leitura comum, a tabela sairia incompleta sem ninguém notar.
-    if (!people || !vacations) return { metrics: {}, tables: {} };
+    if (!people || !vacations || !periods) return { metrics: {}, tables: {} };
 
     const active = new Set(people.map((person) => person.id));
     const examDays = (exams ?? [])
       .filter((exam) => active.has(String(exam.collaborator_id)))
       .map((exam) => String(exam.due_date));
-    // Um início por pessoa e dia, mesmo com pedido repetido.
+    // Um início por pessoa e dia, mesmo com pedido repetido ou também lançado no período.
     const vacationStarts = [
       ...new Set(
-        vacations
+        [...vacations, ...takenVacations(periods)]
           .filter((row) => active.has(String(row.collaborator_id)))
           .map((row) => `${row.start_date} ${row.collaborator_id}`),
       ),
