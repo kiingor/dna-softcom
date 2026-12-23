@@ -275,7 +275,9 @@ No dashboard do Supabase:
 ## Leitura para o Softcom Insights
 
 `GET /insights-dna` é um endpoint separado, só de leitura, com indicadores
-agregados de pessoas. Ele **não** aceita a `SOFTHOUSE_API_KEY`: usa uma
+agregados de pessoas, exames, férias, vagas, admissões, andamento da folha e
+reconhecimentos, sem valores em reais nem dado pessoal além do primeiro nome nas
+listas liberadas. Ele **não** aceita a `SOFTHOUSE_API_KEY`: usa uma
 credencial dedicada, da qual o produtor guarda só o digest SHA-256. Contrato,
 regras e ativação estão em [`docs/ops/insights-dna.md`](ops/insights-dna.md).
 

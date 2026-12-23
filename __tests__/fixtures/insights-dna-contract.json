@@ -1,0 +1,362 @@
+{
+  "metrics": {
+    "examsDuePeople": "count",
+    "examsOverduePeople": "count",
+    "examsOverdue": "count",
+    "examsNext30": "count",
+    "examsPending": "count",
+    "examsScheduled": "count",
+    "examsScheduledNext7": "count",
+    "examsDoneMonth": "count",
+    "examsDoneWithoutAso": "count",
+    "examsCompliance": "%",
+    "examsDoneOnTime": "%",
+    "examsNoneOpen": "count",
+    "examsNewHires": "count",
+    "examsAutoOverdue": "count",
+    "vacationRequestsPending": "count",
+    "vacationReturning7": "count",
+    "vacationOverdue": "count",
+    "vacationDueSoon": "count",
+    "vacationToClose": "count",
+    "vacationAwaitingPayroll": "count",
+    "vacationPaymentsDue15": "count",
+    "vacationSoldDaysYear": "count",
+    "absencesMonth": "count",
+    "absenceDaysMonth": "count",
+    "leavesToday": "count",
+    "leavesReturning30": "count",
+    "internshipsActive": "count",
+    "internshipsEnding60": "count",
+    "healthPlanPeople": "count",
+    "healthPlanCoverage": "%",
+    "birthdaysNext7": "count",
+    "temporaryActive": "count",
+    "apprenticesActive": "count",
+    "pcdActive": "count",
+    "homeOfficeActive": "count",
+    "leadersActive": "count",
+    "hired30Days": "count",
+    "hiredYear": "count",
+    "terminationsMonth": "count",
+    "terminationsYear": "count",
+    "turnoverMonth": "%",
+    "turnover12Months": "%",
+    "firstYearExits": "%",
+    "averageAge": "count",
+    "dependentsTotal": "count",
+    "incompleteRecords": "count",
+    "portalAccess": "%",
+    "missingPixKey": "count",
+    "jobsOpen": "count",
+    "jobPositionsOpen": "count",
+    "jobPositionsRemaining": "count",
+    "jobsOpenAverageDays": "count",
+    "jobsWithoutApplicants": "count",
+    "jobsFilledMonth": "count",
+    "jobsAverageDaysToFill": "count",
+    "applicationsMonth": "count",
+    "applicationsToday": "count",
+    "applicationsInInterview": "count",
+    "applicationsWaitingScreening": "count",
+    "applicationsAccepted": "count",
+    "talentPool": "count",
+    "candidatesNewMonth": "count",
+    "testsAwaiting": "count",
+    "testsCompletedMonth": "count",
+    "admissionsInProgress": "count",
+    "admissionsStuck": "count",
+    "admissionsReady": "count",
+    "admissionsStartedMonth": "count",
+    "admissionsCompletedMonth": "count",
+    "admissionsAverageDays": "count",
+    "admissionsExpiredLinks": "count",
+    "admissionDocsToReview": "count",
+    "admissionDocsOldestDays": "count",
+    "admissionsExamPending": "count",
+    "payrollPeople": "count",
+    "payrollReviewed": "count",
+    "payrollReviewPending": "count",
+    "payrollOpenNotes": "count",
+    "payrollAlertsOpen": "count",
+    "payrollValidation": "%",
+    "payrollPaid": "count",
+    "payrollUnpaid": "count",
+    "payrollPaidRate": "%",
+    "payrollPixFailed": "count",
+    "payrollPixInFlight": "count",
+    "payrollPixChecking": "count",
+    "payrollMissingPix": "count",
+    "payrollActiveMissing": "count",
+    "payrollOvertimePeople": "count",
+    "payrollAbsencePeople": "count",
+    "payslipsDelivered": "count",
+    "payslipsPending": "count",
+    "payrollDaysToClose": "count",
+    "benefitsPeople": "count",
+    "badgesMonth": "count",
+    "badgesTotal": "count",
+    "badgesPeople": "count",
+    "badgesCoverage": "%",
+    "milestonesNext30": "count",
+    "milestonesOverdue": "count",
+    "milestonesDue": "count",
+    "milestonesCompleted": "count",
+    "cultureFeedbackMonth": "count",
+    "cultureFeedbackTotal": "count",
+    "daysToNextHoliday": "count",
+    "businessDaysMonth": "count",
+    "storesWithoutHolidays": "count",
+    "whatsappSentMonth": "count",
+    "whatsappFailedMonth": "count",
+    "aiQuestionsMonth": "count",
+    "aiUsersMonth": "count",
+    "syncDays": "count",
+    "auditChanges7Days": "count",
+    "panelUsers": "count"
+  },
+  "tables": {
+    "examsByUrgency": {
+      "name": "texto",
+      "exams": "number",
+      "people": "number"
+    },
+    "examsByType": {
+      "name": "texto",
+      "open": "number",
+      "overdue": "number"
+    },
+    "examsByTeam": {
+      "name": "texto",
+      "due": "number",
+      "overdue": "number",
+      "active": "number"
+    },
+    "examsByStore": {
+      "name": "texto",
+      "due": "number",
+      "overdue": "number",
+      "active": "number"
+    },
+    "examsByMonth": {
+      "month": "mes",
+      "done": "number",
+      "due": "number"
+    },
+    "vacationByMonth": {
+      "month": "mes",
+      "people": "number",
+      "starts": "number"
+    },
+    "vacationByTeam": {
+      "name": "texto",
+      "onVacation": "number",
+      "upcoming": "number",
+      "active": "number"
+    },
+    "vacationRequests": {
+      "name": "texto",
+      "count": "number"
+    },
+    "vacationSituation": {
+      "name": "texto",
+      "people": "number"
+    },
+    "absencesByMonth": {
+      "month": "mes",
+      "count": "number",
+      "days": "number"
+    },
+    "headcountByTeam": {
+      "name": "texto",
+      "count": "number"
+    },
+    "headcountByStore": {
+      "name": "texto",
+      "count": "number"
+    },
+    "headcountByPosition": {
+      "name": "texto",
+      "count": "number"
+    },
+    "headcountByRegime": {
+      "name": "texto",
+      "count": "number"
+    },
+    "headcountByCompany": {
+      "name": "texto",
+      "count": "number"
+    },
+    "headcountByTenure": {
+      "name": "texto",
+      "count": "number"
+    },
+    "headcountByAge": {
+      "name": "texto",
+      "count": "number"
+    },
+    "headcountByGender": {
+      "name": "texto",
+      "count": "number"
+    },
+    "movementByMonth": {
+      "month": "mes",
+      "hired": "number",
+      "left": "number",
+      "balance": "inteiro",
+      "headcount": "number"
+    },
+    "leftByTeam": {
+      "name": "texto",
+      "count": "number"
+    },
+    "recordGaps": {
+      "name": "texto",
+      "count": "number"
+    },
+    "moves": {
+      "name": "texto",
+      "count": "number"
+    },
+    "jobsByStatus": {
+      "name": "texto",
+      "count": "number"
+    },
+    "jobsOpenList": {
+      "name": "texto",
+      "regime": "texto",
+      "positions": "number",
+      "days": "number",
+      "candidates": "number"
+    },
+    "applicationsByStage": {
+      "name": "texto",
+      "count": "number"
+    },
+    "applicationsByDay": {
+      "day": "dia",
+      "count": "number"
+    },
+    "candidatesBySource": {
+      "name": "texto",
+      "count": "number"
+    },
+    "admissionsByStage": {
+      "name": "texto",
+      "count": "number",
+      "days": "number"
+    },
+    "admissionsByTeam": {
+      "name": "texto",
+      "count": "number"
+    },
+    "admissionDocs": {
+      "name": "texto",
+      "documents": "number",
+      "exams": "number"
+    },
+    "admissionDocsMissing": {
+      "name": "texto",
+      "count": "number"
+    },
+    "payrollPeriods": {
+      "month": "mes",
+      "company": "texto",
+      "status": "texto",
+      "openedOn": "dia",
+      "closedOn": "dia"
+    },
+    "payrollDirector": {
+      "name": "texto",
+      "people": "number"
+    },
+    "payrollAlerts": {
+      "name": "texto",
+      "count": "number"
+    },
+    "bonus13": {
+      "name": "texto",
+      "paid": "number",
+      "total": "number"
+    },
+    "benefits": {
+      "name": "texto",
+      "people": "number"
+    },
+    "badgesByCategory": {
+      "name": "texto",
+      "count": "number"
+    },
+    "badgesTop": {
+      "name": "texto",
+      "count": "number"
+    },
+    "badgesByMonth": {
+      "month": "mes",
+      "count": "number"
+    },
+    "milestonesByKind": {
+      "name": "texto",
+      "pending": "number",
+      "due": "number",
+      "completed": "number",
+      "overdue": "number"
+    },
+    "cultures": {
+      "name": "texto",
+      "count": "number"
+    },
+    "campaigns": {
+      "name": "texto",
+      "count": "number"
+    },
+    "holidays": {
+      "day": "dia",
+      "name": "texto",
+      "kind": "texto",
+      "stores": "number",
+      "totalStores": "number"
+    },
+    "attention": {
+      "name": "texto",
+      "level": "texto",
+      "count": "number"
+    },
+    "agenda": {
+      "day": "dia",
+      "kind": "texto",
+      "count": "number"
+    }
+  },
+  "lists": {
+    "vacationUpcoming": {
+      "name": "texto",
+      "start": "dia",
+      "end": "dia"
+    },
+    "newHires": {
+      "name": "texto",
+      "day": "number",
+      "team": "texto"
+    },
+    "birthdaysNext": {
+      "name": "texto",
+      "day": "number",
+      "month": "number"
+    },
+    "admissionsList": {
+      "name": "texto",
+      "position": "texto",
+      "regime": "texto",
+      "stage": "texto",
+      "days": "number"
+    },
+    "badgesRecent": {
+      "name": "texto",
+      "badge": "texto",
+      "category": "texto",
+      "day": "number",
+      "month": "number"
+    }
+  }
+}

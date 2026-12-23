@@ -25,13 +25,30 @@ Resposta `200` (`Cache-Control: no-store, private`). Os números abaixo são de 
     "active": 7, "onVacation": 2, "upcomingVacation": 1,
     "birthdaysToday": 1, "birthdaysMonth": 2,
     "anniversariesToday": 1, "anniversariesMonth": 2,
-    "averageTenureMonths": 24.3, "hiredMonth": 1
+    "averageTenureMonths": 24.3, "hiredMonth": 1,
+    "examsDuePeople": 3, "payrollPaidRate": 84.6
+  },
+  "tables": {
+    "examsByTeam": [{ "name": "Suporte", "due": 2, "overdue": 1, "active": 12 }],
+    "vacationByMonth": null
   },
   "lists": null
 }
 ```
 
-Com listas liberadas, `lists` vira:
+- `metrics`: os nove números da base (§2) e os das áreas
+  ([`insights-dna-areas.md`](insights-dna-areas.md)). Sem dado é `null`, nunca zero.
+- `tables`: quebras por setor, mês, tipo etc., sem nome de pessoa. `null` quando a
+  leitura falhou, quando não há registro para a quebra ou quando ela exporia um
+  grupo pequeno. Só a falha aparece no log, sempre (§3).
+- As áreas foram somadas sem mudar `schema`: quem lê só a base continua lendo.
+  As chaves, os tipos e as colunas combinados estão em
+  `__tests__/fixtures/insights-dna-contract.json`, e o Insights ignora o que não
+  conhece. Chave nova entra nos dois lados.
+
+Com listas liberadas, `lists` traz também as listas das áreas (próximas férias,
+novos colaboradores, aniversariantes, admissões e insígnias), sempre com o
+primeiro nome:
 
 ```json
 {
@@ -56,7 +73,7 @@ Com listas liberadas, `lists` vira:
 - Sem CORS de propósito: a credencial fica no **servidor** do Insights. A TV
   nunca chama esta função nem guarda o token.
 
-## 2. Regras de cálculo
+## 2. Regras de cálculo da base
 
 Tudo é calculado sobre o escopo configurado (ver §4), somando as empresas do grupo.
 
@@ -77,13 +94,32 @@ Tudo é calculado sobre o escopo configurado (ver §4), somando as empresas do g
   (`vacation_periods.gozo_*`) **não** é usado, porque não tem estado de
   confirmação.
 - Se a leitura de férias falhar, `onVacation` e `upcomingVacation` vêm `null`,
-  `lists.vacations` vem `[]`, o resto é entregue e a resposta **não** fica em cache.
+  `lists.vacations` vem `[]`, o resto é entregue e a resposta fica no cache por
+  só 45 s.
 - 29/02: em ano não bissexto, aniversário e tempo de casa caem em 28/02.
 - Admissão futura não entra em média, admissões do mês nem aniversário de casa.
 - Datas inválidas no cadastro são ignoradas só na métrica afetada. A pessoa
   continua contada em `active`.
 - A média do grupo considera cada cadastro ativo com admissão válida até hoje.
   Cada cadastro tem o mesmo peso, independentemente do tamanho da empresa.
+
+### Áreas
+
+Exames, férias, ausências, quadro, vagas, admissões, folha, jornada, feriados e uso
+do DNA ficam em `areas/`, um arquivo por assunto. Cada número segue a regra da tela
+correspondente do DNA. A lista completa está em
+[`insights-dna-areas.md`](insights-dna-areas.md).
+
+- **Só números para saúde.** Exames, atestados e afastamentos saem como contagem,
+  por tipo e por setor. Setores e unidades com menos de 5 pessoas são somados em
+  "Outros setores" e "Outras unidades". Tipo de exame sensível sai como "Outros".
+- **Folha sem valores.** Nenhuma coluna de valor é lida: só etapa, conferência,
+  alertas e quantidade de pagamentos (decisão de 23/12/2026).
+- **Falha isolada.** Leitura que falha, ou que passa de 2,5 s, anula só os números
+  que dependem dela e gera o log `area_unavailable` com a área, a parte e o código.
+  As áreas têm 6,5 s no total. No fim do prazo, o que já foi lido sai, e só o que
+  faltava fica `null`. A base e as outras áreas saem normalmente, e a resposta
+  incompleta fica no cache por só 45 s.
 
 ### Listas
 
@@ -116,17 +152,35 @@ Tudo é calculado sobre o escopo configurado (ver §4), somando as empresas do g
   `company_id in (<escopo>)` aplicados pelo PostgREST. Por isso não há
   migration. A chave de serviço do runtime só é usada dentro da função para
   essas consultas e nunca é aceita como credencial de entrada.
+- **O que nunca é lido:** CPF, RG, chave Pix, conta, contato, endereço, salário e
+  outros valores, motivo de ausência, CID, texto livre, nota de candidato, token e
+  link de arquivo. Um teste reprova a leitura dessas colunas.
+- **Banco preservado.** Cada resposta lida do banco começa pelas três consultas da
+  base (empresas, colaboradores e férias). As áreas só começam depois de empresas e
+  colaboradores, com até seis leituras simultâneas, no máximo duas da mesma tabela.
+  As férias da base podem somar mais uma: até sete ao mesmo tempo. As respostas com
+  e sem listas são lidas à parte e, juntas, dobram esse número. Consultas iguais
+  das áreas são compartilhadas, e tabela grande é só contada.
 - **Paginação limitada.** Páginas de 500 linhas, no máximo 20 idas e 5.000
-  linhas por consulta. Com `count=exact`, se o total passar do teto, a função
-  falha antes de ler o resto, sem entregar total truncado. Se o servidor cortar
-  a página (`max-rows` menor que 500), a leitura continua do ponto certo. Toda a
-  leitura tem prazo de 8 s.
-- **Cache.** Fica em memória, por isolate, com TTL padrão de 300 s (máximo
-  3.600). A chave é dia + escopo + com/sem listas. Nada atravessa a virada do
-  dia em São Paulo, e o cache guarda no máximo 4 entradas. Pedidos simultâneos
-  compartilham a mesma leitura, e falha não fica em cache.
-- **Logs.** Uma linha JSON com `fn`, `event`, `code` e, quando houver,
-  `pgCode`. O log nunca leva token, nome, data, id, empresa ou texto vindo do
+  linhas por consulta (10.000 nos lançamentos da folha). Com `count=exact`, se o
+  total passar do teto, a leitura falha antes de buscar o resto, sem entregar total
+  truncado. Se o servidor cortar a página (`max-rows` menor que 500), a leitura
+  continua do ponto certo.
+- **Prazos.** Cada ida ao banco das áreas e das férias da base tem 2,5 s, sem contar
+  a espera por vaga. A resposta inteira tem 8 s, porque o Insights desiste em 10 s.
+  Sem empresas ou colaboradores nesse prazo, responde 503 e nem lê as áreas.
+- **Cache.** Fica em memória, por isolate, com TTL padrão de 300 s (máximo 600,
+  porque o Insights recusa leitura com mais de 15 min). A chave é dia + escopo +
+  com/sem listas. Nada atravessa a virada do dia em São Paulo, e o cache guarda no
+  máximo 4 entradas. Pedidos simultâneos compartilham a mesma leitura.
+  - Resposta completa: fica pelo TTL.
+  - Resposta incompleta (falha nas férias da base ou em qualquer área): fica 45 s, ou
+    o TTL, se for menor. Uma tabela ausente não repete todas as leituras a cada
+    chamada, e uma falha passageira se recupera logo.
+  - Resposta 503: não fica em cache.
+- **Logs.** Uma linha JSON com `fn`, `level`, `event`, `code` e, quando houver,
+  `pgCode`. O evento `area_unavailable` leva também `area` e, se só uma parte da área
+  falhou, `part`. O log nunca leva token, nome, data, id, empresa ou texto vindo do
   banco. Só falhas e configuração inválida são registradas.
 
 ## 4. Configuração
@@ -137,7 +191,7 @@ Tudo é calculado sobre o escopo configurado (ver §4), somando as empresas do g
 | `INSIGHTS_DNA_COMPANY_ID` | uma das duas | UUID de **uma** empresa |
 | `INSIGHTS_DNA_COMPANY_IDS` | uma das duas | Grupo: UUIDs separados por vírgula, até 20, sem curinga, sem repetição, sem item vazio |
 | `INSIGHTS_DNA_LISTS` | não | `true` libera listas; qualquer outro valor (ou ausência) desliga |
-| `INSIGHTS_DNA_CACHE_TTL_SECONDS` | não | 0..3600 (padrão 300; 0 desliga o cache, mantendo a coalescência) |
+| `INSIGHTS_DNA_CACHE_TTL_SECONDS` | não | 0..600 (padrão 300; acima disso vale 600; 0 desliga o cache, mantendo a coalescência) |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | runtime | Já existem no edge-runtime |
 
 Preencher `INSIGHTS_DNA_COMPANY_ID` **e** `INSIGHTS_DNA_COMPANY_IDS` ao mesmo
@@ -169,8 +223,8 @@ fora do repositório (SEGURANCA.md §10.6). O `verify_jwt = false` do
 1. Verifique a versão e a saúde do runtime, o caminho do volume e os arquivos
    Compose ativos. Registre a revisão atual e prepare a reversão das duas linhas
    de configuração. Preserve os arquivos de segredos das outras funções.
-2. Publique apenas os cinco arquivos TypeScript de
-   `supabase/functions/insights-dna/` em `volumes/functions/insights-dna/`.
+2. Publique apenas os arquivos TypeScript de `supabase/functions/insights-dna/`,
+   incluindo a pasta `areas/`, em `volumes/functions/insights-dna/`.
    A função não requer `_shared`, alterações de esquema ou publicação do frontend.
 3. Registre o arquivo dedicado `./insights-dna.runtime.env` no `env_file` do
    serviço `functions`. Restrinja o arquivo ao operador (modo 0600). Preencha
@@ -202,7 +256,7 @@ fora do repositório (SEGURANCA.md §10.6). O `verify_jwt = false` do
 Dados 100% sintéticos, sem banco real e sem `.env`:
 
 ```bash
-npx vitest run __tests__/functions/insights-dna.test.ts
+npx vitest run __tests__/functions/insights-dna.test.ts __tests__/functions/insights-dna-areas
 npx deno test --allow-net=127.0.0.1 --allow-env --allow-read --allow-import \
   __tests__/deno/insights_dna_runtime_test.ts
 npx deno check supabase/functions/insights-dna/index.ts
@@ -226,6 +280,10 @@ um PostgREST falso em `127.0.0.1`. Ele cobre:
 - A contagem é por cadastro (`collaborators.id`). Quem tiver dois cadastros
   ativos em CNPJs diferentes do grupo conta duas vezes: a função não lê CPF
   para deduplicar.
+- Vagas preenchidas usam `closed_at`, que é regravado quando alguém edita uma vaga
+  fechada.
+- O quadro dos meses passados é reconstruído pelas datas de admissão e
+  desligamento.
 - Férias lançadas só na agenda (gozo sincronizado em `vacation_periods`), sem
   pedido aprovado no DNA, não aparecem.
 - Endurecimento possível no futuro: trocar a chave de serviço por um papel de

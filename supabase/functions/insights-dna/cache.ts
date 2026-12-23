@@ -23,7 +23,8 @@ export class DailySnapshotCache<T> {
 
   constructor(
     private readonly maxEntries: number,
-    private readonly isCacheable: (value: T) => boolean = () => true,
+    /** Quanto tempo guardar o valor, a partir do TTL pedido; 0 não guarda. */
+    private readonly ttlFor: (value: T, ttlMs: number) => number = (_value, ttlMs) => ttlMs,
   ) {}
 
   get size(): number {
@@ -66,13 +67,14 @@ export class DailySnapshotCache<T> {
     this.inflight.set(fullKey, promise);
     try {
       const value = await promise;
-      if (ttlMs > 0 && this.maxEntries > 0 && this.isCacheable(value)) {
+      const keepMs = this.ttlFor(value, ttlMs);
+      if (keepMs > 0 && this.maxEntries > 0) {
         while (this.entries.size >= this.maxEntries) {
           const oldest = this.entries.keys().next().value;
           if (oldest === undefined) break;
           this.entries.delete(oldest);
         }
-        this.entries.set(fullKey, { day, expiresAt: nowMs + ttlMs, value });
+        this.entries.set(fullKey, { day, expiresAt: nowMs + keepMs, value });
       }
       return { value, source: "miss" };
     } finally {

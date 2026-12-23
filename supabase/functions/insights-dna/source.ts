@@ -19,19 +19,70 @@ export const PAGE_SIZE = 500; // abaixo do max-rows padrão do PostgREST (1000)
 export const MAX_ROWS = 5000; // teto por consulta; acima disso falha em vez de truncar
 export const MAX_PAGES = 20; // teto de idas ao banco por consulta
 
-export type Table = "companies" | "collaborators" | "vacation_requests";
+/** Tabelas que a função pode ler. O que não está aqui não sai do banco. */
+export type Table =
+  | "admission_documents"
+  | "admission_journeys"
+  | "agent_runs"
+  | "application_tests"
+  | "audit_log"
+  | "badges"
+  | "benefits_assignments"
+  | "bonus_payments"
+  | "bonus_periods"
+  | "candidate_applications"
+  | "candidates"
+  | "collaborator_absences"
+  | "collaborator_badges"
+  | "collaborator_dependents"
+  | "collaborator_health_plans"
+  | "collaborator_internships"
+  | "collaborator_leaves"
+  | "collaborator_timeline_events"
+  | "collaborators"
+  | "companies"
+  | "company_users"
+  | "exam_documents"
+  | "feedback_campaigns"
+  | "feedback_classifications"
+  | "feedback_cultures"
+  | "job_openings"
+  | "journey_milestones"
+  | "notification_logs"
+  | "occupational_exams"
+  | "payroll_alerts"
+  | "payroll_collaborator_reviews"
+  | "payroll_entries"
+  | "payroll_payable_lines"
+  | "payroll_payments"
+  | "payroll_period_notes"
+  | "payroll_periods"
+  | "payroll_pix_transfers"
+  | "payroll_validations"
+  | "payslips"
+  | "positions"
+  | "store_holidays"
+  | "stores"
+  | "sync_jobs"
+  | "teams"
+  | "vacation_periods"
+  | "vacation_requests";
 
 export type Filter =
   | { op: "eq"; column: string; value: string }
   | { op: "in"; column: string; value: readonly string[] }
   | { op: "lte"; column: string; value: string }
-  | { op: "gte"; column: string; value: string };
+  | { op: "gte"; column: string; value: string }
+  | { op: "null"; column: string }
+  | { op: "not_null"; column: string };
 
 export interface PageRequest {
   table: Table;
   columns: string;
   filters: readonly Filter[];
   orderBy: string;
+  /** Ordem decrescente. Sem o campo, a leitura é crescente. */
+  descending?: boolean;
   from: number;
   to: number;
   signal: AbortSignal;
@@ -115,6 +166,18 @@ export async function fetchAllBounded(
   throw new SourceError("page_cap_exceeded");
 }
 
+/** Só o total de linhas, sem trazer nenhuma. Serve às tabelas grandes. */
+export async function countRows(
+  fetcher: PageFetcher,
+  base: Omit<PageRequest, "from" | "to">,
+): Promise<number> {
+  const result = await fetcher({ ...base, from: 0, to: 0 });
+  if (!result || typeof result.count !== "number" || result.count < 0) {
+    throw new SourceError("invalid_page");
+  }
+  return result.count;
+}
+
 export interface LoadOptions {
   /** Empresas do escopo, já validadas pelo produtor (nunca vindas do pedido). */
   companyIds: readonly string[];
@@ -124,16 +187,36 @@ export interface LoadOptions {
   bounded?: BoundedOptions;
 }
 
+export interface LoadedVacations {
+  /** null quando a leitura falhou: as métricas de férias viram null. */
+  rows: VacationRow[] | null;
+  /** Código da falha, para log estruturado (sem dado). */
+  error?: SourceError;
+}
+
 export interface LoadedInputs {
   collaborators: ActiveCollaboratorRow[];
-  /** null quando a leitura de férias falhou: as métricas de férias viram null. */
-  vacations: VacationRow[] | null;
-  /** Código da falha de férias, para log estruturado (sem dado). */
-  vacationsError?: SourceError;
+  /** Pode ainda estar em leitura quando o resto chega. Nunca rejeita. */
+  vacations: Promise<LoadedVacations>;
 }
 
 function asString(value: unknown): string | null {
   return typeof value === "string" ? value : null;
+}
+
+function vacationRows(raws: readonly unknown[]): VacationRow[] {
+  const vacations: VacationRow[] = [];
+  for (const raw of raws) {
+    if (!raw || typeof raw !== "object") continue;
+    const row = raw as Record<string, unknown>;
+    const collaboratorId = asString(row.collaborator_id);
+    const start = asString(row.start_date);
+    const end = asString(row.end_date);
+    if (collaboratorId && start && end) {
+      vacations.push({ collaborator_id: collaboratorId, start_date: start, end_date: end });
+    }
+  }
+  return vacations;
 }
 
 export async function loadInputs(fetcher: PageFetcher, options: LoadOptions): Promise<LoadedInputs> {
@@ -164,7 +247,7 @@ export async function loadInputs(fetcher: PageFetcher, options: LoadOptions): Pr
     signal: options.signal,
   }, options.bounded);
 
-  const vacationsPromise = fetchAllBounded(fetcher, {
+  const vacations = fetchAllBounded(fetcher, {
     table: "vacation_requests",
     columns: "collaborator_id,start_date,end_date",
     filters: [
@@ -175,16 +258,15 @@ export async function loadInputs(fetcher: PageFetcher, options: LoadOptions): Pr
     ],
     orderBy: "id",
     signal: options.signal,
-  }, options.bounded);
+  }, options.bounded).then(
+    (rows): LoadedVacations => ({ rows: vacationRows(rows) }),
+    (error: unknown): LoadedVacations => ({
+      rows: null,
+      error: error instanceof SourceError ? error : new SourceError("query_failed"),
+    }),
+  );
 
-  const [company, collaboratorsRaw, vacationsSettled] = await Promise.all([
-    companyPromise,
-    collaboratorsPromise,
-    vacationsPromise.then(
-      (rows) => ({ ok: true as const, rows }),
-      (error: unknown) => ({ ok: false as const, error }),
-    ),
-  ]);
+  const [company, collaboratorsRaw] = await Promise.all([companyPromise, collaboratorsPromise]);
 
   const foundCompanies = new Set(
     (Array.isArray(company?.rows) ? company.rows : [])
@@ -208,25 +290,6 @@ export async function loadInputs(fetcher: PageFetcher, options: LoadOptions): Pr
       admission_date: asString(row.admission_date),
     });
   }
-
-  if (!vacationsSettled.ok) {
-    const error = vacationsSettled.error instanceof SourceError
-      ? vacationsSettled.error
-      : new SourceError("query_failed");
-    return { collaborators, vacations: null, vacationsError: error };
-  }
-
-  const vacations: VacationRow[] = [];
-  for (const raw of vacationsSettled.rows) {
-    if (!raw || typeof raw !== "object") continue;
-    const row = raw as Record<string, unknown>;
-    const collaboratorId = asString(row.collaborator_id);
-    const start = asString(row.start_date);
-    const end = asString(row.end_date);
-    if (collaboratorId && start && end) {
-      vacations.push({ collaborator_id: collaboratorId, start_date: start, end_date: end });
-    }
-  }
   return { collaborators, vacations };
 }
 
@@ -243,6 +306,8 @@ export interface FilterBuilderLike {
   in(column: string, values: readonly string[]): FilterBuilderLike;
   lte(column: string, value: string): FilterBuilderLike;
   gte(column: string, value: string): FilterBuilderLike;
+  is(column: string, value: null): FilterBuilderLike;
+  not(column: string, operator: "is", value: null): FilterBuilderLike;
   order(column: string, options: { ascending: boolean }): FilterBuilderLike;
   range(from: number, to: number): FilterBuilderLike;
   abortSignal(signal: AbortSignal): PromiseLike<PostgrestResponseLike>;
@@ -271,12 +336,18 @@ export function createPostgrestPageFetcher(client: PostgrestClientLike): PageFet
         case "gte":
           query = query.gte(filter.column, filter.value);
           break;
+        case "null":
+          query = query.is(filter.column, null);
+          break;
+        case "not_null":
+          query = query.not(filter.column, "is", null);
+          break;
       }
     }
     let response: PostgrestResponseLike;
     try {
       response = await query
-        .order(request.orderBy, { ascending: true })
+        .order(request.orderBy, { ascending: !request.descending })
         .range(request.from, request.to)
         .abortSignal(request.signal);
     } catch {

@@ -1,11 +1,14 @@
 // Testes do insights-dna com dados 100% sintéticos (nomes e ids inventados).
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { READ_TIMEOUT_MS } from "../../supabase/functions/insights-dna/areas/run.ts";
+import type { Area } from "../../supabase/functions/insights-dna/areas/types.ts";
 import { DailySnapshotCache } from "../../supabase/functions/insights-dna/cache.ts";
 import {
   createInsightsHandler,
   digestsEqual,
   FORBIDDEN_TOKEN_SOURCES,
+  LOAD_TIMEOUT_MS,
   type Logger,
   parseBearer,
   readCacheTtlMs,
@@ -58,6 +61,10 @@ function matches(row: Row, filter: Filter): boolean {
       return String(value) <= filter.value;
     case "gte":
       return String(value) >= filter.value;
+    case "null":
+      return value == null;
+    case "not_null":
+      return value != null;
   }
 }
 
@@ -66,7 +73,7 @@ function fakeFetcher(db: FakeDb, opts: { serverMaxRows?: number } = {}) {
   const calls: PageRequest[] = [];
   const fetcher: PageFetcher = async (request) => {
     calls.push(request);
-    const filtered = db[request.table]
+    const filtered = db[request.table as keyof FakeDb]
       .filter((row) => request.filters.every((f) => matches(row, f)))
       .sort((a, b) => String(a.id).localeCompare(String(b.id)));
     const columns = request.columns.split(",");
@@ -152,7 +159,7 @@ const BASE_ENV: Record<string, string> = {
   SOFTHOUSE_API_KEY: "chave-escrita-sintetica-0123456789abcdef",
 };
 
-function setup(options: { env?: Record<string, string | undefined>; db?: FakeDb; fetcher?: PageFetcher; now?: () => Date } = {}) {
+function setup(options: { env?: Record<string, string | undefined>; db?: FakeDb; fetcher?: PageFetcher; now?: () => Date; areas?: readonly Area[]; loadTimeoutMs?: number } = {}) {
   const env = { ...BASE_ENV, ...options.env };
   const fake = fakeFetcher(options.db ?? baseDb());
   const logs: Array<{ level: string; event: string; fields?: Record<string, unknown> }> = [];
@@ -163,7 +170,8 @@ function setup(options: { env?: Record<string, string | undefined>; db?: FakeDb;
     createFetcher,
     now: options.now ?? (() => NOW),
     log,
-    loadTimeoutMs: 200,
+    loadTimeoutMs: options.loadTimeoutMs ?? 200,
+    areas: options.areas ?? [], // as áreas têm testes próprios em insights-dna-areas/
   });
   return { handler, calls: fake.calls, logs, createFetcher };
 }
@@ -428,7 +436,7 @@ describe("handler: configuração e credencial", () => {
     expect(readCompanyId(COMPANY.toUpperCase())).toBe(COMPANY);
     expect(readCacheTtlMs(undefined)).toBe(300_000);
     expect(readCacheTtlMs("0")).toBe(0);
-    expect(readCacheTtlMs("99999")).toBe(3_600_000);
+    expect(readCacheTtlMs("99999")).toBe(600_000); // o Insights recusa leitura com mais de 15 min
     expect(readCacheTtlMs("-1")).toBe(300_000);
     expect(parseBearer(`Bearer ${TOKEN}`)).toBe(TOKEN);
     expect(parseBearer(`bearer ${TOKEN}`)).toBeNull();
@@ -509,7 +517,7 @@ describe("handler: resposta do contrato", () => {
     expect(response.headers.get("cache-control")).toBe("no-store, private");
     expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
     const body = await response.json();
-    expect(Object.keys(body)).toEqual(["schema", "generatedAt", "day", "metrics", "lists"]);
+    expect(Object.keys(body)).toEqual(["schema", "generatedAt", "day", "metrics", "tables", "lists"]);
     expect(body).toMatchObject({ schema: 1, generatedAt: NOW.toISOString(), day: "2026-12-18", lists: null });
     expect(body.metrics).toEqual({
       active: 7,
@@ -585,7 +593,7 @@ describe("handler: resposta do contrato", () => {
     expect(calls.filter((c) => c.table === "collaborators")).toHaveLength(2);
   });
 
-  it("férias indisponíveis viram null, sem cache e sem vazar texto do banco", async () => {
+  it("férias indisponíveis viram null, com cache curto e sem vazar texto do banco", async () => {
     const db = baseDb();
     const fake = fakeFetcher(db);
     let vacationCalls = 0;
@@ -596,15 +604,117 @@ describe("handler: resposta do contrato", () => {
       }
       return fake.fetcher(req);
     };
-    const { handler, logs } = setup({ fetcher });
+    let now = NOW;
+    const { handler, logs } = setup({ fetcher, now: () => now });
     const body = await (await handler(get({ "X-Insights-Lists": "1" }))).json();
     expect(body.metrics.onVacation).toBeNull();
     expect(body.metrics.upcomingVacation).toBeNull();
     expect(body.metrics.active).toBe(7);
     expect(body.lists.vacations).toEqual([]);
     expect(logs).toContainEqual({ level: "warn", event: "vacations_unavailable", fields: { code: "query_failed", pgCode: "PGRST301" } });
+    now = new Date(NOW.getTime() + 44_000);
+    await handler(get({ "X-Insights-Lists": "1" }));
+    expect(vacationCalls).toBe(1);
+    now = new Date(NOW.getTime() + 45_000);
     await handler(get({ "X-Insights-Lists": "1" }));
     expect(vacationCalls).toBe(2);
+  });
+
+  describe("com as áreas", () => {
+    const area: Area = {
+      name: "teste",
+      metrics: ["examsDuePeople", "examsOverdue"],
+      tables: [],
+      lists: [],
+      load: async (ctx) => {
+        const [stores, teams] = await Promise.all([
+          ctx.attempt("lojas", () => ctx.count({ table: "stores", columns: "id" })),
+          ctx.attempt("setores", () => ctx.count({ table: "teams", columns: "id" })),
+        ]);
+        return { metrics: { examsDuePeople: stores, examsOverdue: teams }, tables: {} };
+      },
+    };
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const never = () => new Promise<never>(() => {});
+    /** A base responde pelo banco falso; `other` decide as demais tabelas e pode atrasar a base. */
+    function setupAreas(other: (request: PageRequest) => ReturnType<PageFetcher> | undefined, options: Parameters<typeof setup>[0] = {}) {
+      const fake = fakeFetcher(baseDb());
+      const tables: string[] = [];
+      let started = 0;
+      const fetcher: PageFetcher = (request) => {
+        if (tables.push(request.table) === 1) started = Date.now();
+        return other(request) ?? (request.table in baseDb() ? fake.fetcher(request) : Promise.resolve({ rows: [], count: 3 }));
+      };
+      const made = setup({ fetcher, areas: [area], loadTimeoutMs: LOAD_TIMEOUT_MS, ...options });
+      /** Resposta e tempo desde a primeira leitura, no relógio falso. */
+      const timed = async () => {
+        let took = -1;
+        const pending = made.handler(get()).then((response) => ((took = Date.now() - started), response));
+        while (took < 0) await vi.advanceTimersByTimeAsync(10);
+        const response = await pending;
+        return { took, status: response.status, body: await response.json() };
+      };
+      return { ...made, tables, timed };
+    }
+    afterEach(() => vi.useRealTimers());
+
+    it("falha de área fica guardada por 45 s e a leitura inteira, pelo TTL normal", async () => {
+      let broken = true;
+      let now = NOW;
+      const { handler, tables } = setupAreas(({ table }) =>
+        broken && table === "stores" ? Promise.reject(new SourceError("query_failed", "57014")) : undefined, { now: () => now });
+      const read = async (seconds: number) => {
+        now = new Date(NOW.getTime() + seconds * 1000);
+        const { metrics } = await (await handler(get())).json();
+        return [metrics.examsDuePeople, metrics.examsOverdue, tables.filter((table) => table === "stores").length];
+      };
+      expect(await read(0)).toEqual([null, 3, 1]);
+      broken = false;
+      expect(await read(44)).toEqual([null, 3, 1]);
+      expect(await read(45)).toEqual([3, 3, 2]);
+      expect(await read(344)).toEqual([3, 3, 2]);
+      expect(await read(345)).toEqual([3, 3, 3]);
+    });
+
+    it("o prazo curto não passa do TTL configurado", async () => {
+      const { handler, tables } = setupAreas(({ table }) =>
+        table === "stores" ? Promise.reject(new SourceError("query_failed")) : undefined, { env: { INSIGHTS_DNA_CACHE_TTL_SECONDS: "0" } });
+      await handler(get());
+      await handler(get());
+      expect(tables.filter((table) => table === "stores")).toHaveLength(2);
+    });
+
+    it.each(["companies", "collaborators"])("503 por %s não lê as áreas nem registra falha delas", async (broken) => {
+      const { handler, tables, logs } = setupAreas(({ table }) =>
+        table === broken ? Promise.reject(new SourceError("query_failed", "57014")) : undefined);
+      expect((await handler(get())).status).toBe(503);
+      expect([...tables].sort()).toEqual(["collaborators", "companies", "vacation_requests"]);
+      expect(logs).toEqual([{ level: "error", event: "load_failed", fields: { code: "query_failed", pgCode: "57014" } }]);
+    });
+
+    it("férias que nunca respondem não derrubam a base nem atrasam as áreas", async () => {
+      vi.useFakeTimers();
+      const { timed, logs } = setupAreas(({ table }) =>
+        table === "vacation_requests" ? never() : table === "stores" ? wait(2000).then(() => ({ rows: [], count: 3 })) : undefined);
+      const { status, body, took } = await timed();
+      expect(status).toBe(200);
+      expect(body.metrics).toMatchObject({ active: 7, onVacation: null, upcomingVacation: null, examsDuePeople: 3 });
+      expect(took).toBeLessThanOrEqual(READ_TIMEOUT_MS + 20);
+      expect(logs).toEqual([{ level: "warn", event: "vacations_unavailable", fields: { code: "timeout" } }]);
+    });
+
+    it("base lenta e tabela travada ainda cabem na espera de 10 s do Insights", async () => {
+      vi.useFakeTimers();
+      const { timed } = setupAreas((request) =>
+        request.table === "collaborators"
+          ? wait(6500).then(() => fakeFetcher(baseDb()).fetcher(request))
+          : request.table === "stores" ? never() : undefined);
+      const { status, body, took } = await timed();
+      expect(status).toBe(200);
+      expect(body.metrics).toMatchObject({ active: 7, examsDuePeople: null, examsOverdue: 3 });
+      expect(took).toBeLessThanOrEqual(LOAD_TIMEOUT_MS + 20);
+      expect(LOAD_TIMEOUT_MS).toBeLessThanOrEqual(8000); // sobra para a rede e o início do isolate
+    });
   });
 
   it("503 genérico em falha da leitura principal, com log só de código", async () => {
@@ -750,6 +860,7 @@ describe("escopo do grupo (INSIGHTS_DNA_COMPANY_IDS)", () => {
       createFetcher: () => fake.fetcher,
       now: () => NOW,
       log: () => {},
+      areas: [],
     });
     expect((await (await handler(get())).json()).metrics.active).toBe(4);
     env.INSIGHTS_DNA_COMPANY_IDS = GROUP_A;
