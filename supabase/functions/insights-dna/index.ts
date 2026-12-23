@@ -4,7 +4,7 @@
 //   Authorization: Bearer <credencial dedicada e opaca do Insights>
 //   X-Insights-Lists: 1   (opcional; só vale com INSIGHTS_DNA_LISTS=true)
 //
-// Devolve {schema:1, generatedAt, day, metrics, lists}. Só leitura: a função não
+// Devolve {schema:1, generatedAt, day, metrics, tables, lists}. Só leitura: a função não
 // grava nada, não aceita filtro externo (query string e corpo são ignorados) e
 // lê só as empresas de INSIGHTS_DNA_COMPANY_ID ou INSIGHTS_DNA_COMPANY_IDS no
 // banco. Isolada: não importa nada de _shared.

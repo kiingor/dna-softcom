@@ -1,20 +1,33 @@
 // HTTP do insights-dna: método, credencial dedicada, escopo fixo do produtor,
 // listas sob dupla trava, cache diário e resposta no contrato v1.
 //
+// Os nove números e as três listas de origem são a base: se ela falhar, a
+// resposta inteira falha. As áreas (exames, folha, vagas etc.) somam números e
+// tabelas; a que falhar sai null e não derruba o resto.
+//
 // Falha fechada: sem digest válido, sem escopo válido, com digest igual ao de
 // uma chave já usada pelo projeto ou com qualquer erro de leitura, responde
 // sem dado. Corpo de erro e log nunca levam token, nome, data, id ou texto do
 // banco — só códigos estáveis.
 
+import { AREAS } from "./areas/index.ts";
+import { runAreas, withReadTimeout } from "./areas/run.ts";
+import type { Area, OutRow } from "./areas/types.ts";
 import { DailySnapshotCache } from "./cache.ts";
 import { computeSnapshot, type InsightsLists, type InsightsMetrics, saoPauloDay } from "./metrics.ts";
 import { loadInputs, type PageFetcher, SourceError } from "./source.ts";
 
 export const SCHEMA_VERSION = 1;
 export const DEFAULT_CACHE_TTL_SECONDS = 300;
-export const MAX_CACHE_TTL_SECONDS = 3600;
+/** O Insights recusa leitura com mais de 15 min. */
+export const MAX_CACHE_TTL_SECONDS = 600;
+/** Resposta com falha: protege o banco sem demorar a se recuperar. */
+export const INCOMPLETE_CACHE_TTL_SECONDS = 45;
 export const CACHE_MAX_ENTRIES = 4; // 2 variantes (com/sem listas) × virada do dia
+/** Prazo da resposta inteira, base e áreas. O Insights espera 10 s. */
 export const LOAD_TIMEOUT_MS = 8000;
+/** Prazo das áreas, contado do início delas e sem passar do prazo da resposta. */
+export const AREAS_TIMEOUT_MS = 6500;
 /** Teto de empresas em INSIGHTS_DNA_COMPANY_IDS (consolidação do grupo). */
 export const MAX_SCOPE_COMPANIES = 20;
 
@@ -54,14 +67,14 @@ export interface InsightsPayload {
   schema: typeof SCHEMA_VERSION;
   generatedAt: string;
   day: string;
-  metrics: InsightsMetrics;
-  lists: InsightsLists | null;
+  metrics: InsightsMetrics & Record<string, number | null>;
+  /** Quebras por setor, mês, tipo etc., sem nome de pessoa. */
+  tables: Record<string, OutRow[] | null>;
+  lists: (InsightsLists & Record<string, OutRow[] | null>) | null;
 }
 
-interface Snapshot {
-  generatedAt: string;
-  metrics: InsightsMetrics;
-  lists: InsightsLists | null;
+interface Snapshot extends Pick<InsightsPayload, "generatedAt" | "metrics" | "tables" | "lists"> {
+  /** Falso quando alguma leitura falhou, das férias da base ou das áreas. */
   complete: boolean;
 }
 
@@ -84,6 +97,7 @@ export interface HandlerDeps {
   now?: () => Date;
   log?: Logger;
   loadTimeoutMs?: number;
+  areas?: readonly Area[];
 }
 
 const BASE_HEADERS: Record<string, string> = {
@@ -198,7 +212,13 @@ export function createInsightsHandler(deps: HandlerDeps): (request: Request) => 
   const now = deps.now ?? (() => new Date());
   const log = deps.log ?? consoleLogger;
   const loadTimeoutMs = deps.loadTimeoutMs ?? LOAD_TIMEOUT_MS;
-  const cache = new DailySnapshotCache<Snapshot>(CACHE_MAX_ENTRIES, (snapshot) => snapshot.complete);
+  const areas = deps.areas ?? AREAS;
+  const cache = new DailySnapshotCache<Snapshot>(
+    CACHE_MAX_ENTRIES,
+    // Sem guardar nada, uma tabela ausente faria cada chamada repetir todas as leituras.
+    (snapshot, ttlMs) =>
+      snapshot.complete ? ttlMs : Math.min(ttlMs, INCOMPLETE_CACHE_TTL_SECONDS * 1000),
+  );
   const reuseChecks = new Map<string, Promise<boolean>>();
   let fetcher: { url: string; key: string; value: PageFetcher } | null = null;
 
@@ -240,9 +260,13 @@ export function createInsightsHandler(deps: HandlerDeps): (request: Request) => 
         reject(new SourceError("timeout"));
       }, loadTimeoutMs);
     });
+    // Sem empresas ou colaboradores não há resposta; sem férias, há.
+    const vacationsFetcher = withReadTimeout(pageFetcher);
+    const baseFetcher: PageFetcher = (request) =>
+      (request.table === "vacation_requests" ? vacationsFetcher : pageFetcher)(request);
     try {
       const inputs = await Promise.race([
-        loadInputs(pageFetcher, {
+        loadInputs(baseFetcher, {
           companyIds,
           day,
           includeNames: includeLists,
@@ -250,21 +274,48 @@ export function createInsightsHandler(deps: HandlerDeps): (request: Request) => 
         }),
         deadline,
       ]);
-      if (inputs.vacationsError) {
+      let complete = true;
+      // Só depois de empresas e colaboradores: um pedido que vai dar 503 não lê
+      // as áreas. As férias da base seguem em paralelo com elas.
+      const [vacations, extras] = await Promise.all([
+        inputs.vacations,
+        runAreas(areas, {
+          fetcher: pageFetcher,
+          companyIds,
+          day,
+          now: now(),
+          includeNames: includeLists,
+          timeoutMs: AREAS_TIMEOUT_MS,
+          signal: controller.signal,
+          log: (fields) => {
+            complete = false;
+            log("warn", "area_unavailable", fields);
+          },
+        }),
+      ]);
+      if (vacations.error) {
+        complete = false;
         log("warn", "vacations_unavailable", {
-          code: inputs.vacationsError.code,
-          pgCode: inputs.vacationsError.pgCode,
+          code: vacations.error.code,
+          pgCode: vacations.error.pgCode,
         });
       }
       const { metrics, lists } = computeSnapshot({
         day,
         collaborators: inputs.collaborators,
-        vacations: inputs.vacations,
+        vacations: vacations.rows,
         includeLists,
       });
-      return { generatedAt: now().toISOString(), metrics, lists, complete: inputs.vacations !== null };
+      return {
+        generatedAt: now().toISOString(),
+        metrics: { ...extras.metrics, ...metrics },
+        tables: extras.tables,
+        lists: lists ? { ...extras.lists, ...lists } : null,
+        complete,
+      };
     } finally {
       clearTimeout(timer);
+      controller.abort(); // encerra o que ainda estiver lendo
     }
   }
 
@@ -328,6 +379,7 @@ export function createInsightsHandler(deps: HandlerDeps): (request: Request) => 
         generatedAt: value.generatedAt,
         day,
         metrics: value.metrics,
+        tables: value.tables,
         lists: value.lists,
       };
       return json(200, payload);
